@@ -72,7 +72,9 @@ func (c Config) Mode() (string, error) {
 	case n > 0:
 		return "", fmt.Errorf("--tls-cert, --tls-key and --tls-ca must be set together (got %d of 3)", n)
 	case c.ClusterSecret == "":
-		return "", fmt.Errorf("cluster secret is required unless --tls-cert/--tls-key/--tls-ca are set")
+		return "", fmt.Errorf("cluster secret is required: set SWARMDASH_CLUSTER_SECRET (or SWARMDASH_CLUSTER_SECRET_FILE) " +
+			"to exactly the value admin has - copy it from `docker service inspect swarmdash_admin`, don't generate a new one. " +
+			"Only in CA mTLS mode (--tls-cert/--tls-key/--tls-ca) does the agent run without it")
 	case c.InsecureHTTP:
 		return ModeInsecureHTTP, nil
 	default:

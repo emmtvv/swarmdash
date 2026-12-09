@@ -5,6 +5,23 @@ Notable changes to swarmdash are tracked here, following
 does not yet follow strict semantic versioning across releases — see the
 README's "Known gaps" section for what's still evolving.
 
+## [2.0.1] - 2026-12-09
+
+### Added
+
+- admin checks the cluster secret against the credentials already stored
+  at startup and logs an error with recovery steps when it isn't the one
+  they were encrypted with (for example after replacing a lost secret
+  with a new one), instead of failing later with scattered `decrypt`
+  errors. Missing-secret errors on admin and agent now say what the
+  secret is for and not to generate a new one.
+
+### Changed
+
+- `docs/hardening.md` "Upgrading from 1.x" lists the common upgrade
+  pitfalls: the image must be on every node, admin always keeps the
+  cluster secret, and the agent must be on the host network.
+
 ## [2.0.0] - 2026-12-09
 
 ### Changed (breaking)

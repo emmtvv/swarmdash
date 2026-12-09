@@ -262,6 +262,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		return err
 	}
 
+	s.checkClusterSecret()
 	s.detectRuntime(ctx)
 
 	go s.runPoller(ctx)

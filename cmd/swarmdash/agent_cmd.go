@@ -53,8 +53,9 @@ func newAgentCmd() *cobra.Command {
 				return err
 			}
 			if mode == agent.ModeCATLS && secret != "" {
-				fmt.Fprintln(os.Stderr, "note: CA mTLS is configured, so the cluster secret is not used by this agent - "+
-					"remove SWARMDASH_CLUSTER_SECRET from the agent service so this node holds no shared credential (see docs/hardening.md)")
+				fmt.Fprintln(os.Stderr, "note: CA mTLS is configured, so this agent ignores the cluster secret - "+
+					"remove SWARMDASH_CLUSTER_SECRET from the AGENT service only, so this node holds no shared credential. "+
+					"Keep it on the admin service: admin always needs it (see docs/hardening.md)")
 			}
 
 			docker, err := dockerutil.New(dockerHost)
@@ -78,7 +79,7 @@ func newAgentCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&listenAddr, "listen", ":8871", "address to listen on")
 	cmd.Flags().StringVar(&dockerHost, "docker-host", "", "docker daemon socket/URL (defaults to DOCKER_HOST or unix:///var/run/docker.sock)")
-	cmd.Flags().StringVar(&secret, "cluster-secret", "", "shared secret authenticating admin -> agent requests and keying the default TLS (env SWARMDASH_CLUSTER_SECRET); not needed with --tls-cert/--tls-key/--tls-ca")
+	cmd.Flags().StringVar(&secret, "cluster-secret", "", "shared secret authenticating admin -> agent requests and keying the default TLS; must equal admin's value (env SWARMDASH_CLUSTER_SECRET); not needed with --tls-cert/--tls-key/--tls-ca")
 	cmd.Flags().StringVar(&tlsCert, "tls-cert", "", "agent server certificate (from `swarmdash tls init`); CA mTLS mode when set with --tls-key and --tls-ca")
 	cmd.Flags().StringVar(&tlsKey, "tls-key", "", "agent server private key")
 	cmd.Flags().StringVar(&tlsCA, "tls-ca", "", "CA certificate used to verify admin's client certificate")

@@ -62,6 +62,26 @@ remove it from both and redeploy. Deployments that already used
 `tls init` keep working unchanged; drop `SWARMDASH_CLUSTER_SECRET` from
 the agent service afterwards.
 
+Things that commonly go wrong:
+
+- **The new image has to be on every node.** `make deploy` builds
+  `swarmdash:latest` on the manager it runs on; other nodes keep whatever
+  `swarmdash:latest` they had. Push the image to a registry every node
+  pulls from (or `docker save | ssh <node> docker load`), otherwise those
+  nodes keep running a 1.x agent that admin can no longer reach.
+- **Never remove the cluster secret from admin, and never replace it with a
+  fresh value.** Admin always needs it: it encrypts stored credentials
+  and keys the agent TLS. Only the *agent* drops it, and only in CA mode.
+  If admin logs `SWARMDASH_CLUSTER_SECRET is not the one this data was
+  encrypted with` at startup, put the previous value back on admin and
+  every agent; recover it from `docker service inspect swarmdash_agent`
+  or the `.PreviousSpec` of either service if `.env` no longer has it.
+- **The agent must be on the host network.** `connection refused` on
+  `<node-ip>:8871` in admin's log while the agent logs `agent listening`
+  means the agent service isn't attached to the built-in `host` network
+  (deployed from something other than `deploy/stack.yml`). Remove the
+  service and redeploy the stack.
+
 ## Other settings
 
 - HTTPS for the admin UI itself: `--ui-tls-cert`/`--ui-tls-key`.

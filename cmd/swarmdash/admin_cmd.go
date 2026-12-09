@@ -46,7 +46,7 @@ func newAdminCmd() *cobra.Command {
 				secret = resolved
 			}
 			if secret == "" {
-				return fmt.Errorf("cluster secret is required: pass --cluster-secret or set SWARMDASH_CLUSTER_SECRET (must match the value given to swarmdash agent on every node)")
+				return fmt.Errorf("cluster secret is required: pass --cluster-secret or set SWARMDASH_CLUSTER_SECRET (or SWARMDASH_CLUSTER_SECRET_FILE). %s", admin.ClusterSecretHelp)
 			}
 			if bootUser == "" {
 				resolved, err := secretenv.Resolve("SWARMDASH_ADMIN_USERNAME")
@@ -114,7 +114,7 @@ func newAdminCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&listenAddr, "listen", ":8870", "address for the web UI/API to listen on")
 	cmd.Flags().StringVar(&dockerHost, "docker-host", "", "docker daemon socket/URL (defaults to DOCKER_HOST or unix:///var/run/docker.sock)")
-	cmd.Flags().StringVar(&secret, "cluster-secret", "", "shared secret authenticating admin -> agent requests (env SWARMDASH_CLUSTER_SECRET)")
+	cmd.Flags().StringVar(&secret, "cluster-secret", "", "shared secret: keys at-rest encryption and admin<->agent auth/TLS; always required on admin, same value as on every agent (env SWARMDASH_CLUSTER_SECRET)")
 	cmd.Flags().StringVar(&agentPort, "agent-port", "8871", "port the swarmdash agent listens on across the cluster")
 	cmd.Flags().StringVar(&bootUser, "bootstrap-username", "", "username to create on first run if no users exist yet (env SWARMDASH_ADMIN_USERNAME; defaults to \"admin\")")
 	cmd.Flags().StringVar(&bootPass, "bootstrap-password", "", "password to create on first run (env SWARMDASH_ADMIN_PASSWORD; random if unset)")
