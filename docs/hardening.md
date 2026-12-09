@@ -1,16 +1,69 @@
-# Hardening (all opt-in)
+# Hardening
 
-- mTLS between admin and agent: `swarmdash tls init` (or `make tls`)
-  generates a CA plus a shared agent server cert and admin client cert;
-  point `--tls-cert/--tls-key/--tls-ca` (agent) and `--agent-tls-cert/
-  --agent-tls-key/--agent-tls-ca` (admin) at them. Off by default — the
-  cluster-secret bearer auth is enough on a trusted cluster network.
+## Admin ↔ agent transport
+
+Agents expose their node's Docker daemon to admin, so whoever can talk to
+an agent effectively has root on that node. Admin and agent pick one of
+three transport modes at startup; both sides must agree on it.
+
+| Mode | How to select | Wire | Credential on agents |
+|---|---|---|---|
+| **Zero-config TLS** (default) | nothing to set | TLS 1.3, both sides pin keys derived from `SWARMDASH_CLUSTER_SECRET` | the cluster secret |
+| **CA mTLS** (recommended for production) | `--tls-cert/--tls-key/--tls-ca` on agent, `--agent-tls-cert/--agent-tls-key/--agent-tls-ca` on admin | mTLS against your own CA | an agent server cert + `ca.crt` only |
+| **Plain HTTP** (legacy) | `SWARMDASH_AGENT_INSECURE_HTTP=true` on **both** admin and agent | cleartext, bearer secret on every request | the cluster secret |
+
+- **Zero-config TLS** needs no setup: admin and every agent derive the same
+  two Ed25519 keys from the cluster secret, so the traffic is encrypted
+  and mutually authenticated, and the secret itself never crosses the
+  network. A connection from anything that doesn't know the secret fails
+  in the TLS handshake, before any HTTP handler runs. What it doesn't
+  change: every node holds the cluster secret, so root on any one node
+  (worker included) is enough to command every agent in the cluster.
+- **CA mTLS** removes that. `swarmdash tls init` (or `make tls`) generates
+  a CA plus an agent server cert and an admin client cert. In this mode
+  the client certificate *is* the credential: admin sends no bearer
+  secret, and agents ignore it, so **remove `SWARMDASH_CLUSTER_SECRET`
+  from the agent service** (the agent prints a reminder if it's still
+  set). A compromised worker then holds only `agent.key`, which is
+  issued for server auth: it can't open a client connection to another
+  agent. Admin still needs the cluster secret, since it keys at-rest
+  encryption (see below). Keep `ca.key` off the cluster entirely.
   Leaf certs are valid for 1y; renew them before they expire with
   `swarmdash tls renew` (or `make tls-renew`), which reissues agent/admin
   certs from the existing CA without touching the CA itself, so already-
   distributed `ca.crt` copies stay valid. Only re-run `tls init` for a new
   cluster — it mints a brand new CA and invalidates every certificate
   issued from the old one.
+- **Plain HTTP** is the pre-2.0 default, kept only to talk to agents you
+  haven't upgraded yet. The agent logs a warning on every start in this
+  mode.
+- Misconfiguration fails at startup instead of degrading: setting only
+  some of the three TLS flags, or combining them with
+  `SWARMDASH_AGENT_INSECURE_HTTP`, is an error, and a TLS mismatch between
+  admin and an agent shows up as that node's agent being unreachable,
+  never as a fallback to HTTP.
+- **Restrict who can reach the agent port.** The agent is on the host
+  network at `:8871` on every node (that's how admin reaches each node by
+  its swarm address). TLS keeps unauthenticated clients out, but there is
+  no reason for anything except the manager nodes to reach it: firewall
+  `8871/tcp` to the managers' addresses (the same ones allowed to reach
+  `2377/tcp`), and/or bind it to the cluster interface with
+  `--listen <node-ip>:8871` on multi-homed hosts.
+
+### Upgrading from 1.x
+
+1.x agents serve plain HTTP and 1.x admin dials them over HTTP, so a 2.x
+admin can't reach a 1.x agent (or the reverse) until both run the same
+mode. Either upgrade both services together (`docker stack deploy` with
+the new image; nodes are unreachable from admin for the few seconds the
+rollout takes), or roll in two steps: set
+`SWARMDASH_AGENT_INSECURE_HTTP=true` on both services, upgrade, then
+remove it from both and redeploy. Deployments that already used
+`tls init` keep working unchanged; drop `SWARMDASH_CLUSTER_SECRET` from
+the agent service afterwards.
+
+## Other settings
+
 - HTTPS for the admin UI itself: `--ui-tls-cert`/`--ui-tls-key`.
 - Running admin behind a reverse proxy (Traefik, nginx, a cloud load
   balancer, ...) that terminates TLS: set `--trusted-proxies` to the
@@ -34,6 +87,11 @@
   code changes - `make cluster-secret` creates the Docker secret, then
   uncomment the matching sections in `deploy/stack.yml` ("Optional:
   cluster secret as a Docker secret").
+- First login: on a fresh install admin creates a single bootstrap
+  account with a random password printed once to its log (or the value of
+  `SWARMDASH_ADMIN_PASSWORD`), and that account must set its own password
+  before anything else is reachable. Settings → General can require
+  two-factor for every local account.
 - Rotating the cluster secret: registry passwords, GitOps auth tokens,
   stack deploy variables, and the SSO client secret are all encrypted at rest with a key derived from
   `SWARMDASH_CLUSTER_SECRET` (see [../internal/admin/crypto.go](../internal/admin/crypto.go)).

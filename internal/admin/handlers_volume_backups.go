@@ -57,12 +57,8 @@ type volumeBackupList struct {
 // multi-gigabyte archive streaming through is supposed to take a while.
 // Connection setup is still bounded by the transport's dial timeouts.
 func (s *Server) agentStreamClient() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = 60 * time.Second
-	if s.agentTLS != nil {
-		transport.TLSClientConfig = s.agentTLS
-	}
-	return &http.Client{Transport: transport}
+	_, t := s.agentTransports()
+	return &http.Client{Transport: t}
 }
 
 func (s *Server) loadVolumeBackups(ctx context.Context, nodeID string) (volumeBackupList, error) {

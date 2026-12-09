@@ -73,10 +73,15 @@
 # registry passwords/GitOps tokens/the SSO client secret (encrypted with a
 # key derived from it) don't become undecryptable - see docs/hardening.md.
 #
-# --- Optional: mTLS between admin and agent -------------------------------
-# The cluster secret above is enough auth for a trusted cluster network.
-# For defense in depth (or an untrusted network between nodes), run `make
-# tls` to generate a CA + certs and load them as Docker secrets (certs are
+# --- admin <-> agent transport --------------------------------------------
+# admin and agent talk TLS by default, with keys derived from the cluster
+# secret - nothing to configure. Upgrading a 1.x deployment, see
+# docs/hardening.md ("Upgrading from 1.x") for SWARMDASH_AGENT_INSECURE_HTTP.
+#
+# --- Recommended: mTLS with your own CA -----------------------------------
+# With the default, every node (workers too) holds the cluster secret, so
+# root on any node can command every agent. CA mode removes the shared
+# credential from agents: run `make tls` to generate a CA + certs and load them as Docker secrets (certs are
 # files, not sensibly passed as env vars, so this part still uses Docker
 # secrets regardless of the .env approach above), then uncomment the
 # `tls_*` secrets blocks below on both services AND change their
@@ -86,7 +91,9 @@
 # and for admin:
 #   command: ["admin", "--agent-tls-cert=/run/secrets/tls_admin_crt",
 #             "--agent-tls-key=/run/secrets/tls_admin_key", "--agent-tls-ca=/run/secrets/tls_ca_crt"]
-# then redeploy.
+# remove SWARMDASH_CLUSTER_SECRET from the agent service (CA mode doesn't
+# use it there; admin still needs it), then redeploy. Also firewall the
+# agents' port 8871/tcp to the manager nodes - see docs/hardening.md.
 #
 # --- Optional: HA admin (multiple replicas) --------------------------------
 # admin's state lives in a SQLite file on whichever single node's disk the

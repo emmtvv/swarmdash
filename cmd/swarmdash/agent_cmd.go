@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -22,6 +23,7 @@ func newAgentCmd() *cobra.Command {
 		tlsKey     string
 		tlsCA      string
 		backupDir  string
+		insecure   bool
 	)
 
 	cmd := &cobra.Command{
@@ -35,8 +37,24 @@ func newAgentCmd() *cobra.Command {
 				}
 				secret = resolved
 			}
-			if secret == "" {
-				return fmt.Errorf("cluster secret is required: pass --cluster-secret or set SWARMDASH_CLUSTER_SECRET (must match the value given to swarmdash admin)")
+			cfg := agent.Config{
+				ListenAddr:    listenAddr,
+				DockerHost:    dockerHost,
+				ClusterSecret: secret,
+				TLSCertFile:   tlsCert,
+				TLSKeyFile:    tlsKey,
+				TLSCAFile:     tlsCA,
+				InsecureHTTP:  insecure,
+				BackupDir:     backupDir,
+			}
+			// Fail before touching Docker on a bad transport config.
+			mode, err := cfg.Mode()
+			if err != nil {
+				return err
+			}
+			if mode == agent.ModeCATLS && secret != "" {
+				fmt.Fprintln(os.Stderr, "note: CA mTLS is configured, so the cluster secret is not used by this agent - "+
+					"remove SWARMDASH_CLUSTER_SECRET from the agent service so this node holds no shared credential (see docs/hardening.md)")
 			}
 
 			docker, err := dockerutil.New(dockerHost)
@@ -49,15 +67,7 @@ func newAgentCmd() *cobra.Command {
 				return fmt.Errorf("ping docker daemon: %w", err)
 			}
 
-			srv := agent.New(agent.Config{
-				ListenAddr:    listenAddr,
-				DockerHost:    dockerHost,
-				ClusterSecret: secret,
-				TLSCertFile:   tlsCert,
-				TLSKeyFile:    tlsKey,
-				TLSCAFile:     tlsCA,
-				BackupDir:     backupDir,
-			}, docker)
+			srv := agent.New(cfg, docker)
 
 			ctx, cancel := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer cancel()
@@ -68,10 +78,11 @@ func newAgentCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&listenAddr, "listen", ":8871", "address to listen on")
 	cmd.Flags().StringVar(&dockerHost, "docker-host", "", "docker daemon socket/URL (defaults to DOCKER_HOST or unix:///var/run/docker.sock)")
-	cmd.Flags().StringVar(&secret, "cluster-secret", "", "shared secret authenticating admin -> agent requests (env SWARMDASH_CLUSTER_SECRET)")
-	cmd.Flags().StringVar(&tlsCert, "tls-cert", "", "agent server certificate (from `swarmdash tls init`); enables mTLS when set with --tls-key and --tls-ca")
+	cmd.Flags().StringVar(&secret, "cluster-secret", "", "shared secret authenticating admin -> agent requests and keying the default TLS (env SWARMDASH_CLUSTER_SECRET); not needed with --tls-cert/--tls-key/--tls-ca")
+	cmd.Flags().StringVar(&tlsCert, "tls-cert", "", "agent server certificate (from `swarmdash tls init`); CA mTLS mode when set with --tls-key and --tls-ca")
 	cmd.Flags().StringVar(&tlsKey, "tls-key", "", "agent server private key")
 	cmd.Flags().StringVar(&tlsCA, "tls-ca", "", "CA certificate used to verify admin's client certificate")
+	cmd.Flags().BoolVar(&insecure, "insecure-http", envBool("SWARMDASH_AGENT_INSECURE_HTTP"), "serve plain HTTP instead of TLS (legacy, pre-2.0 behaviour: the cluster secret crosses the network in cleartext; env SWARMDASH_AGENT_INSECURE_HTTP)")
 	cmd.Flags().StringVar(&backupDir, "backup-dir", defaultBackupDir(), "directory volume backups are stored in on this node - mount a host directory here so they survive the agent container (env SWARMDASH_BACKUP_DIR; empty disables backups)")
 
 	return cmd
@@ -85,4 +96,11 @@ func defaultBackupDir() string {
 		return v
 	}
 	return "/var/lib/swarmdash/backups"
+}
+
+// envBool reads a boolean env var for a flag default; unset or
+// unparseable means false.
+func envBool(name string) bool {
+	v, _ := strconv.ParseBool(os.Getenv(name))
+	return v
 }

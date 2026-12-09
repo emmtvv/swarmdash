@@ -20,6 +20,7 @@ import (
 
 	"swarmdash/internal/dockerutil"
 	"swarmdash/internal/httpx"
+	"swarmdash/internal/pki"
 )
 
 type Config struct {
@@ -27,20 +28,61 @@ type Config struct {
 	DockerHost    string
 	ClusterSecret string
 
-	// TLS is optional mTLS hardening on top of the cluster-secret bearer
-	// auth above; see `swarmdash tls init`. When unset, the agent serves
-	// plain HTTP (fine on a trusted cluster network, the default).
+	// TLSCertFile/TLSKeyFile/TLSCAFile select CA mode (see `swarmdash tls
+	// init`): mTLS against that CA, and admin's client certificate is the
+	// whole credential - ClusterSecret is then optional and ignored. All
+	// three must be set together. When none are set, the agent serves
+	// zero-config TLS keyed off ClusterSecret (pki.DerivedAgentServerConfig)
+	// unless InsecureHTTP is set.
 	TLSCertFile string
 	TLSKeyFile  string
 	TLSCAFile   string
+
+	// InsecureHTTP serves plain HTTP with only the bearer secret, the
+	// pre-2.0 default. Opt-in, for agents admin can't reach over TLS yet.
+	InsecureHTTP bool
 
 	// BackupDir holds this node's volume backups (see volume_backups.go);
 	// empty disables them.
 	BackupDir string
 }
 
+// Transport modes, chosen once by Config.Mode.
+const (
+	ModeDerivedTLS   = "tls"
+	ModeCATLS        = "mtls-ca"
+	ModeInsecureHTTP = "insecure-http"
+)
+
+// Mode validates the transport settings and says which mode they select.
+// A partial CA configuration is an error rather than a silent fallback to
+// a weaker mode.
+func (c Config) Mode() (string, error) {
+	n := 0
+	for _, v := range []string{c.TLSCertFile, c.TLSKeyFile, c.TLSCAFile} {
+		if v != "" {
+			n++
+		}
+	}
+	switch {
+	case n == 3 && c.InsecureHTTP:
+		return "", fmt.Errorf("--insecure-http conflicts with --tls-cert/--tls-key/--tls-ca: pick one")
+	case n == 3:
+		return ModeCATLS, nil
+	case n > 0:
+		return "", fmt.Errorf("--tls-cert, --tls-key and --tls-ca must be set together (got %d of 3)", n)
+	case c.ClusterSecret == "":
+		return "", fmt.Errorf("cluster secret is required unless --tls-cert/--tls-key/--tls-ca are set")
+	case c.InsecureHTTP:
+		return ModeInsecureHTTP, nil
+	default:
+		return ModeDerivedTLS, nil
+	}
+}
+
 type Server struct {
 	cfg    Config
+	mode   string
 	docker *client.Client
 	log    *slog.Logger
 	jobs   *volumeJobs
@@ -103,8 +145,13 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	useTLS := s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "" && s.cfg.TLSCAFile != ""
-	if useTLS {
+	mode, err := s.cfg.Mode()
+	if err != nil {
+		return err
+	}
+	s.mode = mode
+	switch mode {
+	case ModeCATLS:
 		caPEM, err := os.ReadFile(s.cfg.TLSCAFile)
 		if err != nil {
 			return fmt.Errorf("read tls-ca: %w", err)
@@ -113,18 +160,32 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		if !pool.AppendCertsFromPEM(caPEM) {
 			return fmt.Errorf("no certificates found in %s", s.cfg.TLSCAFile)
 		}
-		srv.TLSConfig = &tls.Config{
-			ClientAuth: tls.RequireAndVerifyClientCert,
-			ClientCAs:  pool,
-			MinVersion: tls.VersionTLS12,
+		cert, err := tls.LoadX509KeyPair(s.cfg.TLSCertFile, s.cfg.TLSKeyFile)
+		if err != nil {
+			return fmt.Errorf("load agent certificate: %w", err)
 		}
+		srv.TLSConfig = &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			ClientAuth:   tls.RequireAndVerifyClientCert,
+			ClientCAs:    pool,
+			MinVersion:   tls.VersionTLS12,
+		}
+	case ModeDerivedTLS:
+		cfg, err := pki.DerivedAgentServerConfig(s.cfg.ClusterSecret)
+		if err != nil {
+			return fmt.Errorf("agent tls: %w", err)
+		}
+		srv.TLSConfig = cfg
+	case ModeInsecureHTTP:
+		s.log.Warn("serving plain HTTP: the cluster secret crosses the network in cleartext on every request; " +
+			"unset SWARMDASH_AGENT_INSECURE_HTTP once admin is upgraded (see docs/hardening.md)")
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		s.log.Info("agent listening", "addr", s.cfg.ListenAddr, "tls", useTLS)
-		if useTLS {
-			errCh <- srv.ListenAndServeTLS(s.cfg.TLSCertFile, s.cfg.TLSKeyFile)
+		s.log.Info("agent listening", "addr", s.cfg.ListenAddr, "mode", mode)
+		if srv.TLSConfig != nil {
+			errCh <- srv.ListenAndServeTLS("", "")
 		} else {
 			errCh <- srv.ListenAndServe()
 		}
@@ -142,6 +203,17 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.mode == ModeCATLS {
+			// The TLS handshake already required a client certificate
+			// issued by the configured CA for client auth; that is the
+			// credential; no shared secret is needed on this node.
+			if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		token := bearerToken(r)
 		if s.cfg.ClusterSecret == "" || !secretsEqual(token, s.cfg.ClusterSecret) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)

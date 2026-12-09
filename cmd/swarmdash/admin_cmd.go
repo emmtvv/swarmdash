@@ -29,6 +29,7 @@ func newAdminCmd() *cobra.Command {
 		uiTLSKey     string
 
 		trustedProxies []string
+		agentInsecure  bool
 
 		sf storeFlags
 	)
@@ -95,6 +96,7 @@ func newAdminCmd() *cobra.Command {
 				AgentTLSCertFile:  agentTLSCert,
 				AgentTLSKeyFile:   agentTLSKey,
 				AgentTLSCAFile:    agentTLSCA,
+				AgentInsecureHTTP: agentInsecure,
 				UITLSCertFile:     uiTLSCert,
 				UITLSKeyFile:      uiTLSKey,
 				TrustedProxies:    trustedProxies,
@@ -116,9 +118,10 @@ func newAdminCmd() *cobra.Command {
 	cmd.Flags().StringVar(&agentPort, "agent-port", "8871", "port the swarmdash agent listens on across the cluster")
 	cmd.Flags().StringVar(&bootUser, "bootstrap-username", "", "username to create on first run if no users exist yet (env SWARMDASH_ADMIN_USERNAME; defaults to \"admin\")")
 	cmd.Flags().StringVar(&bootPass, "bootstrap-password", "", "password to create on first run (env SWARMDASH_ADMIN_PASSWORD; random if unset)")
-	cmd.Flags().StringVar(&agentTLSCert, "agent-tls-cert", "", "admin client certificate for dialing agents (from `swarmdash tls init`); enables mTLS when set with --agent-tls-key and --agent-tls-ca")
+	cmd.Flags().StringVar(&agentTLSCert, "agent-tls-cert", "", "admin client certificate for dialing agents (from `swarmdash tls init`); CA mTLS mode when set with --agent-tls-key and --agent-tls-ca")
 	cmd.Flags().StringVar(&agentTLSKey, "agent-tls-key", "", "admin client private key")
 	cmd.Flags().StringVar(&agentTLSCA, "agent-tls-ca", "", "CA certificate used to verify agents' server certificate")
+	cmd.Flags().BoolVar(&agentInsecure, "agent-insecure-http", envBool("SWARMDASH_AGENT_INSECURE_HTTP"), "talk to agents over plain HTTP instead of TLS (legacy, pre-2.0 behaviour, for agents started with --insecure-http; env SWARMDASH_AGENT_INSECURE_HTTP)")
 	cmd.Flags().StringVar(&uiTLSCert, "ui-tls-cert", "", "TLS certificate for the admin web UI/API (enables HTTPS when set with --ui-tls-key)")
 	cmd.Flags().StringVar(&uiTLSKey, "ui-tls-key", "", "TLS private key for the admin web UI/API")
 	cmd.Flags().StringSliceVar(&trustedProxies, "trusted-proxies", nil, "IPs/CIDRs of reverse proxies (e.g. Traefik/nginx) allowed to set X-Forwarded-For and X-Forwarded-Proto; comma-separated, repeatable. Unset (default) means neither header is trusted: every proxied request is seen as coming from the proxy itself, which collapses per-IP rate limiting and login lockout onto one shared bucket - set this when admin sits behind a reverse proxy")

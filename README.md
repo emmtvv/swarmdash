@@ -78,7 +78,7 @@ See [docs/comparison.md](docs/comparison.md) for the full table and caveats.
 - [Quickstart](docs/quickstart.md) — build, run locally, deploy on a cluster
 - [Features](docs/features.md) — full feature list
 - [Architecture](docs/architecture.md) — why the agent/admin split
-- [Hardening](docs/hardening.md) — mTLS, HTTPS, storage backends, migrations
+- [Hardening](docs/hardening.md) — admin↔agent TLS modes, HTTPS, storage backends, migrations
 - [Rootless Docker](docs/rootless.md) — running against a rootless daemon, and its limits
 - [Comparison](docs/comparison.md) — swarmdash vs. Portainer CE vs. Swarmpit
 - [Known gaps / next steps](docs/known-gaps.md)

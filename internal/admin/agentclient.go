@@ -45,12 +45,37 @@ func (s *Server) agentBaseURL(ctx context.Context, nodeID string) (string, error
 	return fmt.Sprintf("%s://%s:%s", scheme, addr, s.cfg.AgentPort), nil
 }
 
+// agentTransports builds, once, the two transports every agent request
+// goes through: agentTransport for ordinary requests and
+// agentStreamTransport (same, plus a response-header timeout) for
+// long-running streams.
+func (s *Server) agentTransports() (*http.Transport, *http.Transport) {
+	s.agentTransportOnce.Do(func() {
+		base := http.DefaultTransport.(*http.Transport).Clone()
+		base.Proxy = nil // agents are dialed by node IP on the cluster network
+		base.TLSClientConfig = s.agentTLS
+		s.agentTransport = base
+		stream := base.Clone()
+		stream.ResponseHeaderTimeout = 60 * time.Second
+		s.agentStreamTransport = stream
+	})
+	return s.agentTransport, s.agentStreamTransport
+}
+
 func (s *Server) agentHTTPClient() *http.Client {
-	client := &http.Client{Timeout: 15 * time.Second}
-	if s.agentTLS != nil {
-		client.Transport = &http.Transport{TLSClientConfig: s.agentTLS}
+	t, _ := s.agentTransports()
+	return &http.Client{Timeout: 15 * time.Second, Transport: t}
+}
+
+// agentAuthHeader is the Authorization header sent to agents: the bearer
+// cluster secret, except in CA mode, where admin's client certificate is
+// the credential and the secret is not sent to agents at all.
+func (s *Server) agentAuthHeader() http.Header {
+	h := http.Header{}
+	if !s.agentCATLS {
+		h.Set("Authorization", "Bearer "+s.cfg.ClusterSecret)
 	}
-	return client
+	return h
 }
 
 func (s *Server) agentGet(ctx context.Context, nodeID, path string) (*http.Response, error) {
@@ -83,13 +108,14 @@ func (s *Server) agentRequest(ctx context.Context, method, nodeID, path string, 
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+s.cfg.ClusterSecret)
+	for k, v := range s.agentAuthHeader() {
+		req.Header[k] = v
+	}
 	return req, nil
 }
 
 // dialAgentWS opens a websocket to the given node's agent, authenticated
-// with the cluster secret via the Authorization header (safe here because
-// admin, not the browser, is the one dialing the agent directly).
+// the same way as agentRequest (admin, not the browser, dials the agent).
 func (s *Server) dialAgentWS(ctx context.Context, nodeID, path string) (*websocket.Conn, error) {
 	base, err := s.agentBaseURL(ctx, nodeID)
 	if err != nil {
@@ -105,7 +131,7 @@ func (s *Server) dialAgentWS(ctx context.Context, nodeID, path string) (*websock
 	case "https":
 		u.Scheme = "wss"
 	}
-	header := http.Header{"Authorization": []string{"Bearer " + s.cfg.ClusterSecret}}
+	header := s.agentAuthHeader()
 	dialer := websocket.Dialer{HandshakeTimeout: 15 * time.Second, TLSClientConfig: s.agentTLS}
 	conn, _, err := dialer.DialContext(ctx, u.String(), header)
 	return conn, err

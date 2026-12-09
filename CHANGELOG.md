@@ -5,6 +5,39 @@ Notable changes to swarmdash are tracked here, following
 does not yet follow strict semantic versioning across releases — see the
 README's "Known gaps" section for what's still evolving.
 
+## [2.0.0] - 2026-12-09
+
+### Changed (breaking)
+
+- **admin ↔ agent traffic is TLS by default.** With no TLS flags set,
+  admin and agent now speak TLS 1.3 with keys both derive from
+  `SWARMDASH_CLUSTER_SECRET`: encrypted and mutually authenticated, with
+  nothing to set up, and the secret no longer crosses the network as a
+  bearer token in cleartext. 1.x agents and admins served and dialed
+  plain HTTP, so upgrade both services together, or set
+  `SWARMDASH_AGENT_INSECURE_HTTP=true` on both for the rollout (see
+  "Upgrading from 1.x" in [docs/hardening.md](docs/hardening.md)).
+- **CA mTLS (`swarmdash tls init`) no longer uses the cluster secret
+  between admin and agent**: the client certificate is the credential,
+  admin stops sending the bearer secret, and agents in this mode start
+  without `SWARMDASH_CLUSTER_SECRET`. Remove it from the agent service so
+  a compromised node holds nothing that can command other agents.
+- **TLS misconfiguration fails at startup**: setting only some of
+  `--tls-cert/--tls-key/--tls-ca` (agent) or `--agent-tls-*` (admin) used
+  to fall back to plain HTTP silently; it's now an error.
+
+### Added
+
+- `--insecure-http` (agent) / `--agent-insecure-http` (admin), both read
+  from `SWARMDASH_AGENT_INSECURE_HTTP`: the 1.x plain-HTTP transport, for
+  rolling upgrades. The agent logs a warning on every start in this mode.
+
+### Fixed
+
+- admin reuses one connection pool for agent requests instead of
+  building a new HTTP transport per request, which with TLS meant a fresh
+  handshake every time and idle connections that were never closed.
+
 ## [1.4.2] - 2026-11-27
 
 ### Added
