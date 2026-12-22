@@ -5,6 +5,17 @@ Notable changes to swarmdash are tracked here, following
 does not yet follow strict semantic versioning across releases — see the
 README's "Known gaps" section for what's still evolving.
 
+## [Unreleased]
+
+### Fixed
+
+- The container console, live logs and stats no longer loop on
+  "reconnecting" when admin and agent talk over TLS (the default since
+  2.0.0). Only admin needs the update.
+- Live logs and stats no longer reconnect about once a minute (which could
+  repeat recent log lines), and the agent stops following a container's
+  logs as soon as the viewer disconnects. Needs the agent update.
+
 ## [2.0.1] - 2026-12-09
 
 ### Added

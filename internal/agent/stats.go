@@ -20,7 +20,10 @@ import (
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
-	reader, err := s.docker.ContainerStats(r.Context(), id, true)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	reader, err := s.docker.ContainerStats(ctx, id, true)
 	if err != nil {
 		http.Error(w, "stats: "+err.Error(), http.StatusBadGateway)
 		return
@@ -33,6 +36,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	go drainWS(conn, cancel)
 
 	sc := bufio.NewScanner(reader.Body)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)

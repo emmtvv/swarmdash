@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/docker/docker/api/types/container"
@@ -21,7 +22,10 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	follow := r.URL.Query().Get("follow") != "false"
 
-	rc, err := s.docker.ContainerLogs(r.Context(), id, container.LogsOptions{
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	rc, err := s.docker.ContainerLogs(ctx, id, container.LogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 		Follow:     follow,
@@ -40,9 +44,24 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	go drainWS(conn, cancel)
 
 	pw := &wsWriter{conn: conn}
 	_, _ = stdcopy.StdCopy(pw, pw, rc)
+}
+
+// drainWS reads and discards incoming messages on a send-only websocket
+// until it closes, then calls cancel to stop the stream feeding it.
+// gorilla/websocket only answers pings from inside a read call, so without
+// this admin's keepalive never gets a pong and drops the stream after a
+// minute.
+func drainWS(conn *websocket.Conn, cancel context.CancelFunc) {
+	defer cancel()
+	for {
+		if _, _, err := conn.NextReader(); err != nil {
+			return
+		}
+	}
 }
 
 // handleLogsDownload returns a container's logs as a plain HTTP response

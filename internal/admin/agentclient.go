@@ -53,7 +53,10 @@ func (s *Server) agentTransports() (*http.Transport, *http.Transport) {
 	s.agentTransportOnce.Do(func() {
 		base := http.DefaultTransport.(*http.Transport).Clone()
 		base.Proxy = nil // agents are dialed by node IP on the cluster network
-		base.TLSClientConfig = s.agentTLS
+		// Cloned: net/http adds "h2" to the config it's given, and the
+		// websocket dialer (dialAgentWS) uses s.agentTLS too - sharing it
+		// would make agents negotiate HTTP/2 on websocket dials.
+		base.TLSClientConfig = s.agentTLS.Clone()
 		s.agentTransport = base
 		stream := base.Clone()
 		stream.ResponseHeaderTimeout = 60 * time.Second
