@@ -5,7 +5,7 @@ Notable changes to swarmdash are tracked here, following
 does not yet follow strict semantic versioning across releases — see the
 README's "Known gaps" section for what's still evolving.
 
-## [Unreleased]
+## [2.0.2] - 2026-12-23
 
 ### Fixed
 
